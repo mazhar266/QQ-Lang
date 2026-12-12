@@ -955,6 +955,8 @@ Semantic validation lives inside `resolve` rather than a separate `validate` met
 All text is committed directly under `sources/` — **no submodules**, no build
 step, no network. A plain `git clone` is a complete working installation.
 
+The [IslamHouse integration plan](docs/islamhouse-integration-plan.md) proposes live lookups, optional offline downloads and a separate release process for datasets.
+
 ```text
 sources/
   quran/chapters/{1..114}.json       Arabic + English, one file per Surah
