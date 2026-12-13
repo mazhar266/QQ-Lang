@@ -60,15 +60,26 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build
-        run: cargo build --release --features vector,fulltext
+        run: |
+          cargo build --release --features vector,fulltext
+          cargo build --release --manifest-path qql-data/Cargo.toml --target-dir target
 
       # Stages dist/<name>/ and smoke-tests the staged binary against the
       # staged data — a bundle that cannot answer Q:1:1 never ships.
       - name: Package
         run: scripts/package.sh "qql-${GITHUB_REF_NAME}-${{ matrix.name }}"
 
-      # The stamp must have reached the binary — a bundle claiming the wrong
-      # version never ships.
+      - name: Build and verify the versioned runtime inventory
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          bundle="dist/qql-${GITHUB_REF_NAME}-${{ matrix.name }}"
+          "$bundle/qql" data build --runtime "$bundle/sources" --version "$GITHUB_REF_NAME" --output dist/runtime
+          export QQL_PACKS="$RUNNER_TEMP/packs" QQL_RELEASE="$PWD/dist/runtime"
+          "$bundle/qql" --preload all
+          "$bundle/qql" data verify
+          (cd "$bundle-thin" && ./qql --compact 'PS:1:1;TO:GEN:1:1;NT:JHN:3:16;OT:?"covenant"~1')
+          tar czf "dist/qql-$GITHUB_REF_NAME-runtime.tar.gz" -C dist runtime
+
       - name: Binary reports the tag version
         run: |
           bundle="dist/qql-${GITHUB_REF_NAME}-${{ matrix.name }}"
@@ -82,12 +93,18 @@ jobs:
           tar czf "qql-${GITHUB_REF_NAME}-${{ matrix.name }}.tar.gz" \
                   "qql-${GITHUB_REF_NAME}-${{ matrix.name }}"
 
+          tar czf "qql-${GITHUB_REF_NAME}-${{ matrix.name }}-thin.tar.gz" \
+                  "qql-${GITHUB_REF_NAME}-${{ matrix.name }}-thin"
+
       - name: Archive (zip)
         if: matrix.archive == 'zip'
         run: |
           cd dist
           7z a -bso0 "qql-${GITHUB_REF_NAME}-${{ matrix.name }}.zip" \
                      "qql-${GITHUB_REF_NAME}-${{ matrix.name }}"
+
+          7z a -bso0 "qql-${GITHUB_REF_NAME}-${{ matrix.name }}-thin.zip" \
+                     "qql-${GITHUB_REF_NAME}-${{ matrix.name }}-thin"
 
       - name: Upload to the release
         uses: softprops/action-gh-release@v2

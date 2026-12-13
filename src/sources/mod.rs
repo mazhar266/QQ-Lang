@@ -54,6 +54,12 @@ pub trait Source: Send + Sync {
     /// Canonical code, uppercase, e.g. `"Q"`.
     fn code(&self) -> &str;
 
+    /// Whether this handler uses the built-in Quran coordinates. A custom
+    /// source can shadow Q, including through an alias.
+    fn is_builtin_quran(&self) -> bool {
+        false
+    }
+
     /// Display name, e.g. `"Quran"`.
     fn name(&self) -> &str;
 

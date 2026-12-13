@@ -1,6 +1,6 @@
 # IslamHouse, QuranEnc and HadeethEnc integration plan
 
-Proposed 13 December 2026. All new commands and routes below are design examples. The current API remains unchanged.
+Design dated 13 December 2026. See the [CLI and release guide](../README.md#publisher-editions-and-offline-packs) for the implemented commands and supported search modes. Existing local sources, including Bible, Torah and Psalms, remain part of the runtime release.
 
 **Start with one Quran translation that works both online and offline.** Let a reader open `Q:2:255` in a chosen edition immediately, save that edition for offline use, then disconnect and open the same reference. Use the same edition identifier and response fields in both cases. This tests the main architectural decision before importing thousands of works.
 

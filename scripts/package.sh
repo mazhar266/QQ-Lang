@@ -22,7 +22,7 @@ mkdir -p "$out/lib" "$out/include"
 
 # --- binaries and libraries (copy whichever this platform produced) ---------
 release=target/release
-for bin in qql qql-index qql.exe qql-index.exe; do
+for bin in qql qql-index qql-data qql.exe qql-index.exe qql-data.exe; do
     [ -f "$release/$bin" ] && cp "$release/$bin" "$out/"
 done
 for lib in libqql.so libqql.dylib libqql.a qql.dll qql.dll.lib qql.lib; do
@@ -66,3 +66,20 @@ cp LICENSE.md README.md "$out/"
     "$bin" --compact 'ot:?"covenant"~1' | grep -q '"ranked":true'
 )
 echo "bundle ok: $out ($(du -sh "$out" | cut -f1))"
+
+
+# Keep the existing distribution, and offer the same CLI without a corpus.
+if [ -f "$out/qql-data" ] || [ -f "$out/qql-data.exe" ]; then
+    thin="dist/$name-thin"
+    mkdir -p "$thin"
+    for bin in qql qql-data qql.exe qql-data.exe; do
+        if [ -f "$out/$bin" ]; then cp "$out/$bin" "$thin/"; fi
+    done
+    cp LICENSE.md README.md "$thin/"
+    (
+        cd "$thin"
+        bin=./qql; [ -f qql.exe ] && bin=./qql.exe
+        "$bin" --parse 'Q:2:255' >/dev/null
+        "$bin" data --help >/dev/null
+    )
+fi

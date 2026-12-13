@@ -67,6 +67,7 @@ pub use parser::{parse, parse_with_numbering};
 pub use record::Record;
 pub use registry::Registry;
 pub use repo::Repository;
+pub use search::Needle;
 pub use sources::{
     Bible, HadithCollection, HisnulMuslim, IndexKeys, JsonSource, Psalms, Quran, Source, SourceSpec,
 };

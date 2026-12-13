@@ -83,6 +83,10 @@ struct Verse {
 }
 
 impl Source for Quran {
+    fn is_builtin_quran(&self) -> bool {
+        true
+    }
+
     fn citation_keys(&self) -> (&str, &str) {
         ("surah", "ayah")
     }
@@ -162,6 +166,47 @@ impl Source for Quran {
 }
 
 impl Quran {
+    /// Iterate over the complete mushaf in canonical order without loading data.
+    pub fn all_coordinates() -> impl Iterator<Item = (u32, u32)> {
+        SURAH_VERSES
+            .into_iter()
+            .enumerate()
+            .flat_map(|(i, count)| (1..=count).map(move |a| (i as u32 + 1, a)))
+    }
+
+    /// Expand a parsed Quran reference (or a search scope) in written order
+    /// without reading any files. Flat numbers use the same table as Q::N.
+    /// Callers with a registry must first check [`Source::is_builtin_quran`].
+    pub fn coordinates(reference: &Reference) -> Result<Vec<(u32, u32)>, Error> {
+        if reference.source.as_deref().unwrap_or("Q") != "Q" || !reference.path.is_empty() {
+            return Err(Error::Unsupported {
+                detail: "Expected a Quran reference".into(),
+            });
+        }
+        if let Some(surah) = reference.primary {
+            let count = surah
+                .checked_sub(1)
+                .and_then(|i| SURAH_VERSES.get(i as usize))
+                .ok_or_else(|| Error::ReferenceNotFound {
+                    detail: format!("Surah {surah} (Quran has 1..=114)"),
+                })?;
+            return Ok(reference
+                .expand(*count)?
+                .into_iter()
+                .map(|a| (surah, a))
+                .collect());
+        }
+        reference
+            .expand(AYAH_COUNT)?
+            .into_iter()
+            .map(|n| {
+                locate(n).ok_or_else(|| Error::ReferenceNotFound {
+                    detail: format!("Q::{n}"),
+                })
+            })
+            .collect()
+    }
+
     /// `Q::N` — the N-th ayah of the mushaf, 1..=6236.
     ///
     /// Resolved through [`locate`] and the ordinary chapter files, so the
@@ -218,6 +263,20 @@ impl Quran {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coordinates_need_no_repository() {
+        let coords = |q| Quran::coordinates(&crate::parse(q).unwrap().references[0]);
+        assert_eq!(
+            coords("Q:2:255,1-2,255").unwrap(),
+            [(2, 255), (2, 1), (2, 2)]
+        );
+        assert_eq!(coords("Q::7-8").unwrap(), [(1, 7), (2, 1)]);
+        assert_eq!(coords("114").unwrap().len(), 6);
+        for q in ["Q:0", "Q:115", "Q:1:8", "Q::6237", "Q:GEN:1", "PS:1"] {
+            assert!(coords(q).is_err());
+        }
+    }
 
     #[test]
     fn the_table_covers_the_whole_mushaf() {

@@ -29,6 +29,13 @@ jobs:
       - name: Test
         run: cargo test
 
+      - name: Data tooling and offline fixtures
+        working-directory: qql-data
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets --all-features -- -D warnings
+          cargo test --locked --all-features
+
       # Compiles examples/c/basic.c against the hand-written include/qql.h and
       # links it to the real library, so a signature that drifts from
       # src/ffi.rs fails here.

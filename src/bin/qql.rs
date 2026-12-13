@@ -14,12 +14,17 @@ use std::process::ExitCode;
 #[path = "qql/citation.rs"]
 mod citation;
 use citation::Style;
+#[path = "qql/packs.rs"]
+mod packs;
 
 const USAGE: &str = "\
 qql — Quran Query Language
 
 USAGE:
     qql [OPTIONS] <QUERY>
+    qql data <COMMAND>  Manage publisher packs (qql-data companion)
+    qql read <QUERY> --edition <ID> [--mode local|live|auto]
+    qql --preload <SELECTORS>
 
 OPTIONS:
     --data <DIR>   Data directory (default: ./sources)
@@ -44,7 +49,40 @@ EXAMPLES:
 ";
 
 fn main() -> ExitCode {
-    let mut data = String::from("./sources");
+    let mut args = std::env::args().skip(1);
+    if let Some(cmd @ ("data" | "read" | "--preload")) = args.next().as_deref() {
+        let mut helper = std::process::Command::new(
+            std::env::current_exe()
+                .unwrap()
+                .with_file_name(format!("qql-data{}", std::env::consts::EXE_SUFFIX)),
+        );
+        match cmd {
+            "data" => helper.args(args),
+            "read" => helper.arg("read").args(args),
+            _ => helper
+                .arg("preload")
+                .arg(args.collect::<Vec<_>>().join(" ")),
+        };
+        return match helper.status() {
+            Ok(s) if s.success() => ExitCode::SUCCESS,
+            Ok(_) => ExitCode::FAILURE,
+            Err(e) => {
+                eprintln!("Install qql-data beside qql: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let mut data = std::env::var("QQL_DATA").unwrap_or_else(|_| {
+        if !std::path::Path::new("./sources").is_dir() {
+            let root = packs::root();
+            if let Ok(name) = std::fs::read_to_string(root.join("current")) {
+                if name.starts_with("snapshot-") && !name.contains(['/', '\\']) {
+                    return root.join(name).to_string_lossy().into_owned();
+                }
+            }
+        }
+        "./sources".into()
+    });
     let mut parse_only = false;
     let mut compact = false;
     let mut citation = None;

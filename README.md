@@ -10,7 +10,81 @@ Q:2:1-5,255;Q:1;
 
 Usable as an idiomatic Rust crate, or through a C ABI from any language that speaks one — Dart FFI, Python, Go, C/C++ — on Linux, Windows, macOS, Android NDK, and iOS. Not coupled to Flutter.
 
-> **Status:** complete for v1 — parser, source registry, Quran / hadith / Hisnul Muslim / Psalms / Bible / Torah resolvers, CLI, C ABI, and a Dart binding, with 156 Rust tests (196 with both optional features) and 13 Dart tests. See [docs/plan.md](docs/plan.md) for the full design.
+> **Status:** complete for v1 — parser, source registry, Quran / hadith / Hisnul Muslim / Psalms / Bible / Torah resolvers, CLI, C ABI, and a Dart binding, with Rust and Dart test suites. See [docs/plan.md](docs/plan.md) for the full design.
+
+## Publisher editions and offline packs
+
+The existing QQL grammar, local `Q` record, Bible (`BI`, `OT`, `NT`), Torah (`TO`), Psalms (`PS`), hadith and custom sources remain available. Ordinary queries and bindings stay offline. The optional [qql-data companion](qql-data) handles network access and installs. The release workflow builds a bundle and a thin pair of executables. To build both executables side by side from a checkout, run these commands from the repository root with stable Rust.
+
+```sh
+cargo build --release --locked --features vector,fulltext
+cargo build --release --locked --manifest-path qql-data/Cargo.toml --target-dir target
+export PATH="$PWD/target/release:$PATH"
+```
+
+### Compare Quran translations
+
+```sh
+qql data list --provider quranenc --language en
+qql read Q:2:255 --edition quranenc/english_saheeh --mode live
+qql data install quranenc/english_saheeh quranenc/bengali_rwwad
+qql read Q:2:255 --edition quranenc/english_saheeh,quranenc/bengali_rwwad
+qql read 'Q:1:1-3' --edition quranenc/english_saheeh
+qql read 'Q:"আল্লাহ"' --edition quranenc/bengali_rwwad
+qql read 'Q:?"mercy"~5' --edition quranenc/english_saheeh
+```
+
+`read` defaults to `local`. Select one reference within a surah and up to four editions. Each passage has an ordered `translations` array with the original text, notes, edition, language, direction, credits, version, URL and retrieval mode. Publisher Arabic stays in `provider_arabic` when supplied. Use ordinary `qql Q:2:255` for the bundled Tanzil Arabic, Emlaei and English fields. A custom source shadowing Q disables publisher reads.
+
+`live` sends the requested coordinates to QuranEnc and keeps responses in memory. `auto` explicitly allows a live call for a missing edition. Errors in installed data never trigger a live fallback. A missing pack in local mode returns an install hint. Live versions describe current publisher metadata and cannot pin a historical release.
+
+Search uses one installed edition at a time. Exact matching uses the QQL folded substring matcher on translation text. Ranked searches use BM25 word matching with Unicode word boundaries and a separate digest-bound index for each English or Bengali edition. The default ranked limit is 10. Results include `total` and return at most 286 passages. Edition indexes have no vector search or Tantivy query operators. The normal QQL search features are unchanged.
+
+### HadeethEnc and IslamHouse
+
+```sh
+qql data hadith 2962 --language en --mode live
+qql data install hadeethenc/en
+qql data hadith 2962 --language en
+qql data items --type books --locale en --language en --mode live
+qql data items 2846157 --locale en --mode live
+qql data install islamhouse/books/en --metadata-only --locale en,fr
+qql data items --type books --locale en --language en
+```
+
+HadeethEnc has its own `hadeethenc/<id>` identifiers. The CSV and category directory preserve the publisher's IDs. Category membership and phrase ranking are available from the live HTTP routes. The CSV may include brackets around grades and attribution that the live service omits. Keep this formatting and the export notice intact.
+
+For direct IslamHouse access set `ISLAMHOUSE_KEY` in the operator environment. Check the account's quotas and bulk access before syncing a collection or audio. A metadata sync walks the selected pages, combines locale variants by item ID, and retains descriptions, credits and attachment links. It downloads zero attachments. Local item details include `offline` and a relative `asset` identifier for each link. Use `--file files/<digest>` on install to add one file, `--include-attachments` for documents or `--include-media` for media including available QuranEnc audio. Open verified files relative to the directory printed by `qql data verify`. PDF content is outside edition search.
+
+### Build or install a release
+
+```sh
+# Build a fresh immutable directory, or use an extracted runtime release.
+qql data build --runtime ./sources --output ./dist/release-1 --version release-1 \
+  quranenc/english_saheeh quranenc/bengali_rwwad hadeethenc/en
+export QQL_RELEASE="$PWD/dist/release-1"
+qql data install --all --dry-run
+qql --preload 'q, b*, b?, ot-full, nt-full, to-full, ps-full'
+qql --preload all
+qql data install --all
+qql data install --all --include-attachments --include-media --dry-run
+qql data verify
+qql data list --installed
+qql data update --dry-run
+qql data update
+qql data remove quranenc/english_saheeh
+```
+
+`QQL_RELEASE` or `--release` selects a trusted local directory or HTTPS prefix containing `catalog.json`. To distribute a snapshot, upload its unchanged files under a new immutable prefix, verify them and publish the catalog last. The catalog is the trust anchor. A digest detects corrupt bytes but cannot authenticate a replaced catalog. Without a configured release, explicit publisher installs build locally from official exports. Unset `QQL_RELEASE` to return to direct publisher mode. Live catalog requests and updates require connectivity.
+
+* `--preload all` selects the QQL runtime assets only. Per source, use the code for text and maps, `*` for vectors, `?` for full text or `-full` for all three. OT and NT use the same BI indexes. Torah and Psalms have their own files and indexes.
+* `install --all` selects every published text, catalog, map and index in the configured release. Use the same optional file flags during both build and install for a mirror. Inspect `online_only` before relying on offline access. Unpublished links remain online. A dry run of a release reports unique files, sizes, free space and missing bytes. Direct publisher previews report unknown sizes as null.
+* `QQL_PACKS` selects the managed directory. Its default is `qql` under `XDG_DATA_HOME`, `LOCALAPPDATA` or `~/.local/share`. For ordinary runtime queries the CLI prefers `--data`, then `QQL_DATA`, then an existing `./sources`, then the installed snapshot. No automatic download occurs.
+* Installation serializes writers, verifies size and SHA-256, resumes completed release files and atomically switches snapshots. Failed updates keep the previous version active. Point `QQL_RELEASE` at a new snapshot before updating release installs. Restart API workers to pick up changes.
+
+Keep publisher notices, versions and attribution with displayed and exported text. Refresh corrections and send errors to the publisher. Keep HadeethEnc translations freely accessible, separate commentary from the translated text and avoid inappropriate ads. Review the [publisher conditions](https://github.com/IslamHouse-API/multilingual-quran-hadith-islamic-content-database-api-hub#-republishing-conditions) and [HadeethEnc terms](https://documenter.getpostman.com/view/5211979/TVev3j7q) before redistributing any content, including account-specific files. Software licenses do not grant rights to the corpus.
+
+Run `cargo test --locked --all-features --manifest-path qql-data/Cargo.toml` for offline tests. Append `-- --ignored` for the opt-in public smoke test. The sibling [QQ-Lang-API](https://github.com/mazhar266/QQ-Lang-API) uses the same adapters and pack reader.
 
 ## Syntax
 
@@ -952,10 +1026,9 @@ Semantic validation lives inside `resolve` rather than a separate `validate` met
 
 ## Data
 
-All text is committed directly under `sources/` — **no submodules**, no build
-step, no network. A plain `git clone` is a complete working installation.
+All bundled texts and indexes are committed under `sources/`. A plain clone includes the complete local corpus. Publisher editions are optional and installed separately.
 
-The [IslamHouse integration plan](docs/islamhouse-integration-plan.md) proposes live lookups, optional offline downloads and a separate release process for datasets.
+See [Publisher editions and offline packs](#publisher-editions-and-offline-packs) for live lookups and release instructions, and the [IslamHouse integration plan](docs/islamhouse-integration-plan.md) for the design.
 
 ```text
 sources/
