@@ -1,6 +1,6 @@
 # IslamHouse, QuranEnc and HadeethEnc integration plan
 
-Design dated 13 December 2026. See the [CLI and release guide](../README.md#publisher-editions-and-offline-packs) for the implemented commands and supported search modes. Existing local sources, including Bible, Torah and Psalms, remain part of the runtime release.
+Design started on 13 December 2026. The publisher confirmed that QQ-Lang may fetch, cache, index and serve its content under the [publication requirements](#publication-requirements). See the [CLI and release guide](../README.md#publisher-editions-and-offline-packs) for implemented commands and search modes.
 
 **Start with one Quran translation that works both online and offline.** Let a reader open `Q:2:255` in a chosen edition immediately, save that edition for offline use, then disconnect and open the same reference. Use the same edition identifier and response fields in both cases. This tests the main architectural decision before importing thousands of works.
 
@@ -11,7 +11,7 @@ Design dated 13 December 2026. See the [CLI and release guide](../README.md#publ
 | Parse a reference | No corpus required | Nothing with the local parser |
 | Read a verse, find a hadith or browse books online | At the publisher | Only the requested records, metadata or search results. No persistent content cache required |
 | Use QQL search without a device download | On a QQ-Lang-API server with the selected texts and indexes | Query and matching records |
-| Read or search offline | In selected local packs, or a full release | Initial installation and explicit updates only |
+| Read or search offline | In selected packs built on the device from the publisher's APIs and exports | Initial installation and explicit updates only |
 
 Live mode still transfers the response. It can run with **no permanent copy on either the device or our server** for supported publisher operations. Hosted search removes the device storage requirement but we must maintain the server corpus. Offline use requires local data. Keep existing local queries offline by default. Give users a separate choice to send lookups or search phrases to a provider.
 
@@ -21,9 +21,9 @@ The [official hub](https://github.com/IslamHouse-API/multilingual-quran-hadith-i
 
 | Priority | Service and verified examples | First integration | Offline unit |
 | --- | --- | --- | --- |
-| 1 | [QuranEnc catalog](https://quranenc.com/api/v1/translations/list) returned 78 editions across 58 language codes. Three were English. | Choose by edition key, read an [ayah](https://quranenc.com/api/v1/translation/aya/english_saheeh/2/255) or [surah](https://quranenc.com/api/v1/translation/sura/english_saheeh/1), show footnotes and compare editions side by side. | One complete translation with notes and credits. Offer translated audio separately where available. |
+| 1 | [QuranEnc catalog](https://quranenc.com/api/v1/translations/list) returned 78 editions across 58 language codes. Three were English. | Choose by edition key, read an [ayah](https://quranenc.com/api/v1/translation/aya/english_saheeh/2/255) or [surah](https://quranenc.com/api/v1/translation/sura/english_saheeh/1), show footnotes and compare editions side by side. | One complete translation with notes and credits. |
 | 2 | [HadeethEnc languages](https://hadeethenc.com/api/v1/languages) returned 72 entries. [Record 2962](https://hadeethenc.com/api/v1/hadeeths/one/?language=en&id=2962), [category browsing](https://hadeethenc.com/api/v1/hadeeths/list/?language=en&category_id=1&page=1&per_page=5) and [phrase search](https://hadeethenc.com/api/v1/hadeeths/search/?phrase=intentions&language=en) worked. | Retrieve by provider ID, show Arabic, translation, grading, attribution, explanation and benefits as distinct fields. Label publisher search separately. | One language from the [official exports](https://hadeethenc.com/en/home#downloads). Add category metadata separately if absent from the export. |
-| 3 | [IslamHouse v3](https://documenter.getpostman.com/view/7929737/TzkyMfPc) reported 8,570 items for the English interface across source languages, including 2,877 books. The English-only books page reported 810. Item 2846157 included a PDF link. | Browse by type, topic, author and language. Open books, articles, fatwas, lectures and videos by ID. Start with descriptions, credits and attachment links. | Metadata by language and type, then individual attachments or explicitly selected collections. |
+| 3 | [IslamHouse v3](https://documenter.getpostman.com/view/7929737/TzkyMfPc) reported 8,570 items for the English interface across source languages, including 2,877 books. The English-only books page reported 810. Item 2846157 included a PDF link. | Browse by type, topic, author and language. Open books, articles, fatwas, lectures and videos by ID. Show each item's material page link. | Metadata by language and type, with locally cached document attachments on request. |
 
 Counts describe the responses checked, not guaranteed coverage. The IslamHouse interface locale can change what is visible. Inventory other locales and deduplicate by provider IDs before estimating the entire library. A PDF link supports reading. Searching inside books requires a separate extraction and quality review process.
 
@@ -38,11 +38,11 @@ Counts describe the responses checked, not guaranteed coverage. The IslamHouse i
 | Owner | Responsibility |
 | --- | --- |
 | `QQ-Lang` / `qql` | Keep grammar, parsing, reference validation, numbering, local resolution and search here. Expose a pure function to expand and validate Quran coordinates using the existing surah counts without opening a chapter. Keep HTTP clients out of the core and bindings. |
-| Proposed `qql-data` tooling | Maintain the catalog schema, publisher adapters, importers, release builder and installer outside the core crate. Share adapters between the installer and API. Publish immutable data and indexes in object storage independently of binary releases. |
+| `qql-data` tooling | Maintain the catalog schema, publisher adapters, importers, release builder and installer outside the core crate. Share adapters between the installer and API. Publish immutable QQ-Lang runtime releases and build publisher packs locally from upstream. |
 | `QQ-Lang-API` | Expose catalog filters and read routes, select local or live access, enforce request limits and map upstream errors. Operators manage server downloads out of band. A public lookup must never trigger an entire server install. |
 | CLI, mobile and web clients | Present available editions, installation size, offline readiness, attribution, updates and removal. A hosted client can stay download-free. |
 
-Build on [QQ-Lang's existing CDN proposal](cdn-data-plan.md). Use one inventory and installer for existing texts and new editions. Keep the current bundle and `QQL_DATA` working through migration. First publish a thin binary alongside the bundle. Move the tracked runtime corpus out of the engine checkout only after a clean build, fixture-based tests and a reproducible full install work without committed data. Keep the sibling Rust path dependency during this transition.
+Build on [QQ-Lang's existing CDN proposal](cdn-data-plan.md) for runtime assets. Keep the current bundle and `QQL_DATA` working through migration. Publish a thin binary alongside the bundle. Move the tracked runtime corpus out of the engine checkout only after a clean build, fixture-based tests and a reproducible runtime install work without committed data. Keep the sibling Rust path dependency during this transition.
 
 ### Identity and representation
 
@@ -53,7 +53,7 @@ Build on [QQ-Lang's existing CDN proposal](cdn-data-plan.md). Use one inventory 
 
 ## Proposed user workflow
 
-These are proposed CLI operations. Start with explicit installs. Add automatic, persistent chapter caching later as a separate opt-in mode.
+Publisher packs are explicit installs from the upstream services. The same commands work on a reader's machine or on a server.
 
 ```sh
 qql data list --provider quranenc --language en
@@ -66,12 +66,12 @@ qql data update
 qql data remove quranenc/english_saheeh
 ```
 
-Define **all** as every published text, catalog, required map and compatible search index in one release. Preserve the earlier `--preload all` meaning for QQL runtime assets. Provide `--all --include-attachments --include-media` for a complete mirror of downloadable files. Preview unique file counts, transfer and installed sizes, free space and any unavailable or unknown-size assets before starting. Report links that remain online-only. Never label an incomplete mirror fully offline.
+Both `install --all` and `--preload all` select QQL runtime assets from the configured release. Select publisher packs by ID, even when a runtime release is configured. Report transfer sizes where known and retain upstream links for online material.
 
-1. **Build once.** Prefer official bulk exports over per-record requests. Keep the upstream metadata, parse UTF-8 losslessly, validate IDs and coverage, and build per-edition chapter files. Preserve display text exactly. Store any normalization solely in derived indexes.
-2. **Publish a versioned catalog.** For each pack record a stable ID, language, credits, upstream version and URL, release ID, reader compatibility, capabilities, dependencies and asset sizes and SHA-256 digests. Bind indexes to the exact text digest, analyzer and index format. Distribute the catalog from a trusted release channel.
+1. **Import from upstream.** Prefer official bulk exports over per-record requests. Keep the upstream metadata, parse UTF-8 losslessly, validate IDs and coverage, and build per-edition chapter files locally. Preserve display text exactly. Store any normalization solely in derived indexes.
+2. **Record each version.** Store a stable ID, language, credits, upstream version and URL, reader compatibility, dependencies, sizes and SHA-256 digests in the local inventory. Bind indexes to the exact text digest, analyzer and index format. The public release catalog covers QQ-Lang runtime assets.
 3. **Install safely.** Resolve dependencies and deduplicate shared files. Stage, verify and atomically activate a complete version. Support resume and concurrent installs. Keep user-selected packs separate from evictable caches. Remove shared assets only after their last dependent is removed.
-4. **Update consistently.** Check upstream versions and changes, revalidate changed packs, rebuild affected indexes and publish a new snapshot. Refresh server copies promptly and offer offline clients updates on reconnect. Keep the last working snapshot on failure and surface its version and update status. Replace the server context and catalog together on activation, initially by restart, because [QQL caches files for the context lifetime](../src/repo.rs).
+4. **Update consistently.** Check upstream versions and changes, revalidate changed packs, rebuild affected indexes and activate the local snapshot. Run `qql data update` regularly on servers to pick up every new publisher release. Offline clients refresh directly from upstream when connected. Keep the last working snapshot on failure and surface its version and update status. Replace the server context and catalog together on activation, initially by restart, because [QQL caches files for the context lifetime](../src/repo.rs).
 
 ## Proposed HTTP contract
 
@@ -79,7 +79,7 @@ Leave `/query`, `/parse`, `/sources` and `/health` compatible. Keep `/sources` a
 
 | Proposed route | Behavior |
 | --- | --- |
-| `GET /catalog?provider=quranenc&language=en` | Return paginated editions with versions, sizes and separate capabilities for live lookup, provider search, server installation, device download and QQL search. The client tracks device installs. |
+| `GET /catalog?provider=quranenc&language=en` | Return paginated editions with versions, sizes and separate capabilities for live lookup, provider search, local upstream import and QQL search. The client tracks device installs. |
 | `POST /read` | Resolve a Quran reference against explicit editions. Start with one ayah, then a surah or bounded range. Return ordered passages with a `translations` array and provenance per edition. |
 | `GET /hadeethenc/hadiths/2962?language=en` | Fetch a provider record. Add category and phrase search routes separately. |
 | `GET /islamhouse/items?type=books&locale=en&language=en&page=1` | List a page. Use `GET /islamhouse/items/2846157?locale=en` for details and links. |
@@ -109,7 +109,7 @@ Map the first IslamHouse language to the interface and the second to the source 
 - **Live** uses the requested publisher directly through the adapter. Fetch edition metadata and call the ayah endpoint once, or the surah endpoint once for a range. Keep content in request memory only, use `Cache-Control: no-store` and exclude payloads from logs. A provider outage should remain visible.
 - **Local** reads installed data on the executing machine only. Return an actionable missing-pack error if absent. **Auto** may use live access for a missing edition only when the caller opts in. Never substitute another translation or mix releases within an edition. Reject unsupported modes or searches before network access.
 - Use [QQL's parser](../src/lib.rs) and pure coordinate validation. Keep upstream I/O asynchronous outside the [shared context lock](https://github.com/mazhar266/QQ-Lang-API/blob/main/src/api.rs). Keep synchronous QQL execution in `spawn_blocking` and set numbering per request. In [startup](https://github.com/mazhar266/QQ-Lang-API/blob/main/src/main.rs), allow an explicit live-only profile with no data directory. Retain the current directory check for local deployments.
-- Configure fixed upstream hosts and any issued key server-side. Redact keyed paths. Cap requests, result sizes and concurrent calls. Respect the [v3 pagination limit](https://documenter.getpostman.com/view/7929737/TzkyMfPc) of 50. Use timeouts, limited retries for transient GET failures and backoff on throttling. Distinguish invalid references, missing packs, unsupported operations, throttling and upstream failures. Confirm account limits and any bulk feed before a large sync.
+- Use fixed upstream hosts and the documented public IslamHouse key, with a configuration override. QuranEnc and HadeethEnc are keyless. Keep requests reasonable and cache locally. Respect the [v3 pagination limit](https://documenter.getpostman.com/view/7929737/TzkyMfPc) of 50. Use timeouts, limited retries for transient GET failures and backoff on throttling. Distinguish invalid references, missing packs, unsupported operations, throttling and upstream failures.
 
 ### Search boundary
 
@@ -131,4 +131,6 @@ Use recorded fixtures and a local mock provider for CI. In [endpoint tests](http
 
 ## Publication requirements
 
-Follow the [hub's content policy](https://github.com/IslamHouse-API/multilingual-quran-hadith-islamic-content-database-api-hub#-republishing-conditions) and [HadeethEnc terms](https://documenter.getpostman.com/view/5211979/TVev3j7q). Keep original text, credits, version information and notices in exports and displays. Update copies when the publisher issues corrections. Route reported errors to the publisher. Keep HadeethEnc translations freely accessible, avoid inappropriate advertising and distinguish independent commentary from publisher text. The hub's MIT code license does not license the corpus. Verify any additional terms on account-only materials before distributing them.
+Keep publisher texts exactly as published. Show `Source: QuranEnc.com` with the translation name and version, `Source: HadeethEnc.com` with each hadith, and the original material page link with each IslamHouse item. Keep the material free for users and identify QQ-Lang as an independent service. Server copies and derived search indexes may be used to serve content under these conditions. Keep publisher copies and indexes out of downloadable QQ-Lang data packages. Quran recitations are outside the permission granted to QQ-Lang.
+
+Refresh stored copies with each provider release or correction. Use the [QuranEnc release list](https://quranenc.com/en/home#devs_api), [HadeethEnc downloads](https://hadeethenc.com/en/home#downloads) and [IslamHouse developer portal](https://dev.islamiccontent.org/). Report data errors to `admin@islamhouse.com`.

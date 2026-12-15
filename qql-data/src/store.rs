@@ -25,6 +25,13 @@ pub struct Asset {
 pub fn hash(b: &[u8]) -> String {
     format!("{:x}", Sha256::digest(b))
 }
+
+pub fn is_publisher_pack(id: &str) -> bool {
+    matches!(
+        id.split_once('/').map(|(provider, _)| provider),
+        Some("quranenc" | "hadeethenc" | "islamhouse")
+    )
+}
 impl Asset {
     pub fn new(path: String, b: &[u8]) -> Self {
         Self {
@@ -340,6 +347,16 @@ impl Store {
     }
 
     pub async fn activate(self, next: Inventory, source: &str, client: &Client) -> Result<()> {
+        self.activate_with_imports(next, source, None, client).await
+    }
+
+    pub async fn activate_with_imports(
+        self,
+        next: Inventory,
+        source: &str,
+        imports: Option<&Path>,
+        client: &Client,
+    ) -> Result<()> {
         next.validate()?;
         if next == self.active.inventory
             && next
@@ -366,9 +383,14 @@ impl Store {
             let src = if let Some(file) = self.cached(asset) {
                 file
             } else {
-                let bytes = fetch(source, path, client, asset.bytes.try_into()?)
-                    .await
-                    .with_context(|| format!("Cannot load {path}"))?;
+                let bytes =
+                    if let Some(file) = imports.map(|dir| dir.join(path)).filter(|p| p.is_file()) {
+                        fs::read(file)?
+                    } else {
+                        fetch(source, path, client, asset.bytes.try_into()?)
+                            .await
+                            .with_context(|| format!("Cannot load {path}"))?
+                    };
                 ensure!(
                     bytes.len() as u64 == asset.bytes && hash(&bytes) == asset.sha256,
                     "Integrity check failed: {path}"
@@ -441,6 +463,14 @@ async fn fetch(base: &str, path: &str, client: &Client, limit: usize) -> Result<
 pub async fn catalog(base: &str, client: &Client) -> Result<Inventory> {
     let inv: Inventory =
         serde_json::from_slice(&fetch(base, "catalog.json", client, 64 << 20).await?)?;
+    let restricted = |provider: &str| matches!(provider, "quranenc" | "hadeethenc" | "islamhouse");
+    ensure!(
+        !inv.packs.iter().any(|(id, pack)| {
+            is_publisher_pack(id) || pack.meta["provider"].as_str().is_some_and(restricted)
+                || pack.assets.iter().any(|asset| is_publisher_pack(&asset.path))
+        }),
+        "Release contains publisher content. Install publisher packs directly with qql data install"
+    );
     inv.validate()?;
     Ok(inv)
 }

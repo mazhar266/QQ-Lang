@@ -17,19 +17,31 @@ use std::sync::{
 async fn metadata_import_paginates_combines_locales_and_only_downloads_explicit_files() {
     let files = Arc::new(AtomicUsize::new(0));
     let counter = files.clone();
-    let app=Router::new().fallback(move |uri:Uri|{
-        let count=counter.clone();
+    let app = Router::new().fallback(move |uri: Uri| {
+        let count = counter.clone();
         async move {
-            if uri.path()=="/file.pdf"{
-                count.fetch_add(1,Ordering::SeqCst);
+            if uri.path() == "/file.pdf" {
+                count.fetch_add(1, Ordering::SeqCst);
                 return b"pdf fixture".to_vec().into_response();
             }
-            let parts:Vec<_>=uri.path().split('/').collect();
-            assert_eq!(parts[4],"books");
-            assert_eq!(parts[6],"en");
-            let page:u32=parts[7].parse().unwrap();
+            let parts: Vec<_> = uri.path().split('/').collect();
+            let item = |id, locale: &str| {
+                json!({"id":id,"type":"books","title":locale,
+                "source_language":"en","description":"Publisher text with test-key unchanged.",
+                "attachments":[
+                    {"url":"https://d1.islamhouse.com/file.pdf","extension_type":"PDF"},
+                    {"url":"https://d1.islamhouse.com/file.mp3","extension_type":"MP3"}
+                ]})
+            };
+            if parts[4] == "get-item" {
+                return Json(item(2, parts[6])).into_response();
+            }
+            assert_eq!(parts[4], "books");
+            assert_eq!(parts[6], "en");
+            let page: u32 = parts[7].parse().unwrap();
             Json(json!({"links":{"current_page":page,"pages_number":2},
-              "data":[{"id":page,"title":parts[5],"source_language":"en","attachments":[{"url":"https://d1.islamhouse.com/file.pdf","extension_type":"PDF"}]}]})).into_response()
+              "data":[item(page, parts[5])]}))
+            .into_response()
         }
     });
     let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -42,13 +54,18 @@ async fn metadata_import_paginates_combines_locales_and_only_downloads_explicit_
         .await
         .unwrap();
     assert_eq!(pack.meta["items_count"], 2);
-    assert_eq!(pack.optional.len(), 1);
+    assert_eq!(pack.optional.len(), 2);
     assert_eq!(files.load(Ordering::SeqCst), 0);
+    let media = pack.optional.iter().find(|f| f.media).unwrap().path.clone();
+    assert!(
+        build::mirror(&client, tmp.path(), &mut pack, false, false, &[media])
+            .await
+            .is_err()
+    );
     build::mirror(&client, tmp.path(), &mut pack, true, false, &[])
         .await
         .unwrap();
     assert_eq!(files.load(Ordering::SeqCst), 1);
-    server.abort();
     let mut inv = Inventory {
         reader: 1,
         release: "fixture".into(),
@@ -66,12 +83,35 @@ async fn metadata_import_paginates_combines_locales_and_only_downloads_explicit_
         builtin_quran: true,
     };
     let f = Filter {
+        kind: "books".into(),
+        language: "en".into(),
+        ..Filter::default()
+    };
+    let listing = lib.items(f.clone(), None).await.unwrap();
+    assert_eq!(
+        listing["data"][0]["material_url"],
+        "https://islamhouse.com/en/books/1/"
+    );
+    let live_item = lib.items(f, Some(2)).await.unwrap();
+    assert_eq!(
+        live_item["material_url"],
+        "https://islamhouse.com/en/books/2/"
+    );
+    assert_eq!(
+        live_item["description"],
+        "Publisher text with test-key unchanged."
+    );
+    server.abort();
+    let f = Filter {
         mode: Mode::Local,
         locale: "fr".into(),
         ..Filter::default()
     };
     let item = lib.items(f.clone(), Some(2)).await.unwrap();
     assert_eq!(item["title"], "fr");
+    assert_eq!(item["material_url"], live_item["material_url"]);
+    assert_eq!(item["attachments"][1]["offline"], false);
+    assert!(item["attachments"][1].get("asset").is_none());
     assert_eq!(item["attachments"][0]["offline"], true);
     let path = item["attachments"][0]["asset"].as_str().unwrap();
     std::fs::write(lib.snapshot.dir.join(path), b"broken").unwrap();
@@ -108,8 +148,10 @@ async fn hadith_export_preserves_id_notice_grade_and_category_directory() {
     };
     let item = lib.hadith("en", 2962, Mode::Local).await.unwrap();
     assert_eq!(item["reference"], "hadeethenc/2962");
+    assert_eq!(item["source"], "Source: HadeethEnc.com");
     assert_eq!(item["grade"], "[grade]");
     assert_eq!(item["benefits"][1], "two");
+    assert_eq!(item["benefits_text"], "one\ntwo");
     assert_eq!(item["attribution"], "[source]");
     assert!(item["notice"].as_str().unwrap().contains("1.25.0"));
     assert_eq!(
@@ -137,8 +179,9 @@ async fn public_live_ayah() {
         })
         .await
         .unwrap();
-    assert!(!result["passages"][0]["translations"][0]["notes"]
-        .as_str()
-        .unwrap()
-        .is_empty());
+    let translation = &result["passages"][0]["translations"][0];
+    assert!(!translation["notes"].as_str().unwrap().is_empty());
+    assert_eq!(translation["source"], "Source: QuranEnc.com");
+    assert!(!translation["translation_name"].as_str().unwrap().is_empty());
+    assert!(!translation["version"].as_str().unwrap().is_empty());
 }

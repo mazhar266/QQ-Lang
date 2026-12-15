@@ -10,6 +10,10 @@ use tokio::sync::Semaphore;
 const QURAN: &str = "https://quranenc.com/api/v1";
 const HADITH: &str = "https://hadeethenc.com/api/v1";
 const HOUSE: &str = "https://api3.islamhouse.com/v3";
+// Public key from the IslamHouse developer guide. Operators can override it.
+const PUBLIC_HOUSE_KEY: &str = "paV29H2gm56kvLP";
+pub(crate) const QURAN_SOURCE: &str = "Source: QuranEnc.com";
+const HADITH_SOURCE: &str = "Source: HadeethEnc.com";
 const RESPONSE_LIMIT: usize = 8 << 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize, Serialize, clap::ValueEnum)]
@@ -203,11 +207,11 @@ impl Client {
             let key=token(string(entry,"key")?)?;
             let language=token(string(entry,"language_iso_code")?)?;
             Ok(json!({"id":format!("quranenc/{key}"),"provider":"quranenc","language":language,
-                "direction":string(entry,"direction")?,"version":string(entry,"version")?,
+                "direction":string(entry,"direction")?,"version":string(entry,"version")?,"source":QURAN_SOURCE,
                 "version_source":"translations/list","credits":string(entry,"title")?,
                 "url":format!("https://quranenc.com/en/browse/{key}"),"description":entry["description"],
                 "csv_url":entry["csv_url"],"download_bytes":entry["csv_size"],
-                "audio_path":entry["audio_path"],"last_update":entry["last_update"]}))
+                "last_update":entry["last_update"]}))
         }).collect()
     }
 
@@ -286,7 +290,7 @@ impl Client {
         item["translation"] = string(&item, "hadeeth")?.into();
         item["arabic"] = item["hadeeth_ar"].clone();
         item["benefits"] = item["hints"].clone();
-        Ok(hadith_record(item, &meta, id, "live"))
+        hadith_record(item, &meta, id, "live")
     }
 
     pub async fn categories(&self, lang: &str) -> Result<Value> {
@@ -307,7 +311,7 @@ impl Client {
         if category == 0 {
             return Err(Error::Invalid("Expected a category ID"));
         }
-        let data = self
+        let mut data = self
             .get(
                 &format!("{HADITH}/hadeeths/list/"),
                 &[
@@ -318,8 +322,10 @@ impl Client {
                 ],
             )
             .await?;
-        if !data["data"].is_array() {
-            return Err(Error::Unavailable);
+        let rows = data["data"].as_array_mut().ok_or(Error::Unavailable)?;
+        for item in rows {
+            let id = number(&item["id"])?;
+            cite_hadith(item, lang, id)?;
         }
         Ok(json!({"provider":"hadeethenc","language":lang,"category_id":category,"results":data}))
     }
@@ -336,21 +342,21 @@ impl Client {
             )
             .await?;
         let mut results = page.slice(data.as_array().ok_or(Error::Unavailable)?);
+        for item in results["data"].as_array_mut().unwrap() {
+            let id = number(&item["id"])?;
+            cite_hadith(item, lang, id)?;
+        }
         results["ranking"] = "hadeethenc".into();
         results["language"] = lang.into();
         Ok(results)
     }
 
     async fn house(&self, path: &str) -> Result<Value> {
-        let key = self
-            .key
-            .as_deref()
-            .filter(|k| token(k).is_ok())
-            .ok_or(Error::Unsupported("IslamHouse key is not configured"))?;
+        let key = token(self.key.as_deref().unwrap_or(PUBLIC_HOUSE_KEY))?;
         let mut value = self
             .get(&format!("{HOUSE}/{key}/main/{path}/json"), &[])
             .await?;
-        redact(&mut value, key);
+        redact_api_links(&mut value);
         Ok(value)
     }
 
@@ -378,8 +384,11 @@ impl Client {
                 f.kind, f.locale, f.language, f.page, f.per_page
             ))
             .await?;
-        if !result["links"].is_object() || !result["data"].is_array() {
+        if !result["links"].is_object() {
             return Err(Error::Upstream);
+        }
+        for item in result["data"].as_array_mut().ok_or(Error::Upstream)? {
+            cite_item(item, &f.locale)?;
         }
         result["locale"] = f.locale.clone().into();
         result["provider"] = "islamhouse".into();
@@ -393,20 +402,21 @@ impl Client {
         if number(&result["id"]).ok() != Some(id) {
             return Err(Error::Unavailable);
         }
-        result["locale"] = locale.into();
-        result["provider"] = "islamhouse".into();
+        cite_item(&mut result, locale)?;
         Ok(result)
     }
 }
 
-pub(crate) fn hadith_record(mut item: Value, meta: &Value, id: u32, mode: &str) -> Value {
+pub(crate) fn hadith_record(mut item: Value, meta: &Value, id: u32, mode: &str) -> Result<Value> {
+    cite_hadith(&mut item, string(meta, "language")?, id)?;
+    if mode == "local" {
+        // The CSV importer splits on LF and retains every other character.
+        let lines = item["benefits"].as_array().ok_or(Error::Corrupt)?;
+        let lines = lines.iter().map(Value::as_str).collect::<Option<Vec<_>>>();
+        item["benefits_text"] = lines.ok_or(Error::Corrupt)?.join("\n").into();
+    }
     item["reference"] = format!("hadeethenc/{id}").into();
     item["mode"] = mode.into();
-    item["url"] = format!(
-        "https://hadeethenc.com/{}/browse/hadith/{id}",
-        meta["language"].as_str().unwrap_or_default()
-    )
-    .into();
     for field in [
         "provider",
         "language",
@@ -417,19 +427,54 @@ pub(crate) fn hadith_record(mut item: Value, meta: &Value, id: u32, mode: &str) 
     ] {
         item[field] = meta[field].clone();
     }
-    item
+    Ok(item)
 }
 
-fn redact(value: &mut Value, key: &str) {
+fn cite_hadith(item: &mut Value, lang: &str, id: u32) -> Result<()> {
+    let fields = item.as_object_mut().ok_or(Error::Upstream)?;
+    fields.insert("source".into(), HADITH_SOURCE.into());
+    fields.insert(
+        "url".into(),
+        format!("https://hadeethenc.com/{lang}/browse/hadith/{id}").into(),
+    );
+    Ok(())
+}
+
+pub(crate) fn cite_item(item: &mut Value, locale: &str) -> Result<()> {
+    let id = number(&item["id"])?;
+    let kind = match token(string(item, "type")?)? {
+        "cards" => "poster",
+        kind => kind,
+    };
+    let language = [
+        "translation_language",
+        "translated_language",
+        "source_language",
+    ]
+    .iter()
+    .find_map(|field| item[field].as_str().and_then(|code| token(code).ok()))
+    .unwrap_or(locale);
+    item["material_url"] = format!("https://islamhouse.com/{language}/{kind}/{id}/").into();
+    item["locale"] = locale.into();
+    item["provider"] = "islamhouse".into();
+    Ok(())
+}
+
+fn redact_api_links(value: &mut Value) {
     match value {
-        Value::Array(a) => a.iter_mut().for_each(|v| redact(v, key)),
+        Value::Array(a) => a.iter_mut().for_each(redact_api_links),
         Value::Object(o) => o.retain(|name, v| {
-            redact(v, key);
-            !name.contains(key) && name != "api_url"
+            if matches!(name.as_str(), "api_url" | "apiurl") {
+                return false;
+            }
+            if matches!(name.as_str(), "next" | "prev" | "first" | "last")
+                && v.as_str().is_some_and(|url| url.starts_with(HOUSE))
+            {
+                *v = Value::Null;
+            }
+            redact_api_links(v);
+            true
         }),
-        Value::String(s) if s.contains(key) || s.contains("api3.islamhouse.com/v3/") => {
-            *value = Value::Null
-        }
         _ => (),
     }
 }

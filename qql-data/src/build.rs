@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Release construction from bulk exports and existing QQL runtime assets.
+//! Local publisher imports and QQL runtime release construction.
 use crate::{
     number,
     provider::{string, Client, Filter},
@@ -57,6 +57,7 @@ fn rows(bytes: &[u8], meta: &mut Value) -> Result<Vec<Value>> {
 
 pub fn quran(root: &Path, mut meta: Value, bytes: &[u8]) -> Result<Pack> {
     let records = rows(bytes, &mut meta)?;
+    meta.as_object_mut().unwrap().remove("audio_path");
     let id = string(&meta, "id")?;
     let key = token(id.strip_prefix("quranenc/").context("Expected QuranEnc")?)?;
     ensure!(
@@ -81,10 +82,6 @@ pub fn quran(root: &Path, mut meta: Value, bytes: &[u8]) -> Result<Pack> {
         let text = string(v, "translation")?;
         index.add(text);
         chapters.entry(s).or_default().push(json!({"text":text,"notes":v["footnotes"].as_str().context("Missing notes column")?,"provider_arabic":null}));
-        if let Some(base) = meta["audio_path"].as_str() {
-            let url = format!("{base}{s:03}{a:03}.mp3");
-            pack.optional.push(link(&url, true));
-        }
     }
     for (s, verses) in chapters {
         pack.assets.push(save(
@@ -170,6 +167,17 @@ pub fn link(url: &str, media: bool) -> Optional {
     }
 }
 
+pub(crate) fn is_document(attachment: &Value) -> bool {
+    matches!(
+        attachment["extension_type"]
+            .as_str()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str(),
+        "pdf" | "doc" | "docx" | "txt" | "rtf" | "odt" | "epub"
+    )
+}
+
 async fn house(
     root: &Path,
     client: &Client,
@@ -204,14 +212,7 @@ async fn house(
                     .insert(locale.clone(), item.clone());
                 for a in item["attachments"].as_array().into_iter().flatten() {
                     let url = string(a, "url")?;
-                    let media = matches!(
-                        a["extension_type"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .to_ascii_lowercase()
-                            .as_str(),
-                        "mp3" | "mp4" | "avi" | "wav" | "webm" | "m4a" | "mov"
-                    );
+                    let media = !is_document(a);
                     links.insert(url.to_owned(), link(url, media));
                 }
             }
@@ -414,9 +415,18 @@ pub async fn mirror(
     media: bool,
     selected: &[String],
 ) -> Result<()> {
+    ensure!(
+        !media,
+        "Publisher media is only available from the source site"
+    );
     for optional in &pack.optional {
-        if !(if optional.media { media } else { attachments }) && !selected.contains(&optional.path)
-        {
+        let requested = selected.contains(&optional.path);
+        ensure!(
+            !optional.media || !requested,
+            "Publisher media is only available from the source site: {}",
+            optional.path
+        );
+        if optional.media || !(attachments || requested) {
             continue;
         }
         if pack.assets.iter().any(|a| a.path == optional.path) {
@@ -427,8 +437,8 @@ pub async fn mirror(
         ensure!(
             url.scheme() == "https"
                 && url.port().is_none()
-                && (host == "d.quranenc.com"
-                    || host.ends_with(".islamhouse.com") && host != "api3.islamhouse.com"),
+                && host.ends_with(".islamhouse.com")
+                && host != "api3.islamhouse.com",
             "Attachment unavailable offline: {}",
             optional.path
         );

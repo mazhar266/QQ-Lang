@@ -115,7 +115,8 @@ fn runtime_keeps_all_sources_and_only_shares_the_bible_indexes() {
 }
 
 fn edition(dir: &Path, key: &str, lang: &str, word: &str) -> Pack {
-    let meta = json!({"id":format!("quranenc/{key}"),"provider":"quranenc","language":lang,"version":"1.0","credits":"Test","direction":"ltr"});
+    let meta = json!({"id":format!("quranenc/{key}"),"provider":"quranenc","language":lang,"version":"1.0","credits":"Test","direction":"ltr",
+        "audio_path":"https://d.quranenc.com/test/"});
     let mut csv=format!("\"Translation Info:\r\n# Translation ID: {key}\r\n# Last update: (v1.0-csv.1)\",,,,\nid,sura,aya,translation,footnotes\n");
     for (i, (s, a)) in qql::Quran::all_coordinates().enumerate() {
         let text = if (s, a) == (2, 255) { word } else { "other" };
@@ -132,7 +133,10 @@ fn edition(dir: &Path, key: &str, lang: &str, word: &str) -> Pack {
         csv.replace("1,1,1,other", "1,1,2,other").as_bytes()
     )
     .is_err());
-    build::quran(dir, meta, csv.as_bytes()).unwrap()
+    let pack = build::quran(dir, meta, csv.as_bytes()).unwrap();
+    assert!(pack.optional.is_empty());
+    assert!(pack.meta.get("audio_path").is_none());
+    pack
 }
 
 #[tokio::test]
@@ -184,6 +188,9 @@ async fn editions_keep_notes_and_scope_exact_and_ranked_matches_to_the_selected_
             assert_eq!(passage["reference"], "Q:2:255");
             assert_eq!(passage["translations"][0]["text"], word);
             assert_eq!(passage["translations"][0]["notes"], "line 1\r\nline 2");
+            assert_eq!(passage["translations"][0]["source"], "Source: QuranEnc.com");
+            assert_eq!(passage["translations"][0]["translation_name"], "Test");
+            assert_eq!(passage["translations"][0]["version"], "1.0");
         }
     }
     assert_eq!(
@@ -218,6 +225,27 @@ fn rejects_traversal_and_conflicting_assets() {
     inv.packs
         .insert("b".into(), mock_pack("b", "dir/file", b"b"));
     assert!(inv.validate().is_err());
+}
+
+#[tokio::test]
+async fn publisher_packs_are_rejected_in_downloadable_release_catalogs() {
+    let dir = tempdir().unwrap();
+    let mut inv = release();
+    let id = "islamhouse/books/en";
+    inv.packs.insert(
+        id.into(),
+        mock_pack(id, "islamhouse/books/en/items.json", b"fixture"),
+    );
+    inv.validate().unwrap();
+    fs::write(
+        dir.path().join("catalog.json"),
+        serde_json::to_vec(&inv).unwrap(),
+    )
+    .unwrap();
+    let err = qql_data::store::catalog(dir.path().to_str().unwrap(), &Client::new(None))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("Install publisher packs directly"));
 }
 
 #[test]

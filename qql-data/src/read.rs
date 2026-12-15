@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use crate::{
-    build, provider::hadith_record, search, store::Snapshot, token, Client, Error, Filter, Mode,
-    Page, Result,
+    build,
+    provider::{cite_item, hadith_record, QURAN_SOURCE},
+    search,
+    store::Snapshot,
+    token, Client, Error, Filter, Mode, Page, Result,
 };
 use qql::{MatchKind, Quran};
 use serde::Deserialize;
@@ -185,24 +188,7 @@ impl Library {
                 } else {
                     Error::Upstream
                 })?;
-                add_translation(p, meta, row, installed, s, a)?;
-                if installed {
-                    let t = p["translations"]
-                        .as_array_mut()
-                        .unwrap()
-                        .last_mut()
-                        .unwrap();
-                    if let Some(url) = t["audio_url"].as_str() {
-                        let path = build::link(url, true).path;
-                        if self.snapshot.inventory.packs[id]
-                            .assets
-                            .iter()
-                            .any(|a| a.path == path)
-                        {
-                            t["audio_asset"] = path.into();
-                        }
-                    }
-                }
+                add_translation(p, meta, row, installed)?;
             }
         }
         Ok(json!({"query":q,"passages":passages}))
@@ -256,7 +242,7 @@ impl Library {
                 continue;
             }
             let mut item = passage(s, a);
-            add_translation(&mut item, meta, row, true, s, a)?;
+            add_translation(&mut item, meta, row, true)?;
             if let Some(&v) = score {
                 item["score"] = v.into();
             }
@@ -304,12 +290,7 @@ impl Library {
             if !pack.assets.iter().any(|a| a.path == path) {
                 return Err(Error::Unavailable);
             }
-            Ok(hadith_record(
-                snap.read(&id, &path)?,
-                &pack.meta,
-                n,
-                "local",
-            ))
+            hadith_record(snap.read(&id, &path)?, &pack.meta, n, "local")
         })
         .await
         .map_err(|_| Error::Corrupt)?
@@ -371,9 +352,12 @@ impl Library {
                             continue;
                         }
                     }
-                    item["locale"] = f.locale.clone().into();
-                    item["provider"] = "islamhouse".into();
+                    cite_item(&mut item, &f.locale)?;
                     for file in item["attachments"].as_array_mut().into_iter().flatten() {
+                        if !build::is_document(file) {
+                            file["offline"] = false.into();
+                            continue;
+                        }
                         if let Some(url) = file["url"].as_str() {
                             let path = build::link(url, false).path;
                             file["offline"] = snap.inventory.packs[&id]
@@ -403,14 +387,7 @@ impl Library {
 fn passage(s: u32, a: u32) -> Value {
     json!({"reference":format!("Q:{s}:{a}"),"surah":s,"ayah":a,"translations":[]})
 }
-fn add_translation(
-    p: &mut Value,
-    meta: &Value,
-    row: &Value,
-    local: bool,
-    s: u32,
-    a: u32,
-) -> Result<()> {
+fn add_translation(p: &mut Value, meta: &Value, row: &Value, local: bool) -> Result<()> {
     let mut translation = row.clone();
     if !translation["text"].is_string() {
         return Err(Error::Corrupt);
@@ -429,10 +406,9 @@ fn add_translation(
         translation[field] = meta[field].clone();
     }
     translation["edition"] = meta["id"].clone();
+    translation["source"] = QURAN_SOURCE.into();
+    translation["translation_name"] = meta["credits"].clone();
     translation["mode"] = if local { "local" } else { "live" }.into();
-    if let Some(base) = meta["audio_path"].as_str() {
-        translation["audio_url"] = format!("{base}{s:03}{a:03}.mp3").into();
-    }
     p["translations"].as_array_mut().unwrap().push(translation);
     Ok(())
 }
